@@ -1,0 +1,288 @@
+import { useState } from 'react';
+import { StyleSheet, TouchableOpacity, View, FlatList, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { useRouter } from 'expo-router';
+
+const PI_IP = '192.168.1.119'; //replace with PI IP
+const BASE_URL = `http://${PI_IP}:5000`;
+
+type Schedule = {
+  id: string;
+  time: string;
+};
+
+function formatTime(time: string) {
+  const [h, m] = time.split(':').map(Number);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return `${hour}:${m.toString().padStart(2, '0')} ${ampm}`;
+}
+
+export default function ScheduleScreen() {
+  const router = useRouter();
+  const [schedules, setSchedules] = useState<Schedule[]>([
+    { id: '1', time: '08:00' },
+    { id: '2', time: '20:00' },
+  ]);
+  const [showPicker, setShowPicker] = useState(false);
+  const [pickerDate, setPickerDate] = useState(new Date());
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [webTime, setWebTime] = useState('08:00');
+
+  function openPickerForNew() {
+    setEditingId(null);
+    setPickerDate(new Date());
+    setWebTime('08:00');
+    setShowPicker(true);
+  }
+
+  function openPickerForEdit(schedule: Schedule) {
+    const [h, m] = schedule.time.split(':').map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    setEditingId(schedule.id);
+    setPickerDate(d);
+    setWebTime(schedule.time);
+    setShowPicker(true);
+  }
+
+  function saveWebTime() {
+  const time = webTime;
+  let updated: Schedule[];
+
+  if (editingId) {
+    updated = schedules.map(s => s.id === editingId ? { ...s, time } : s);
+  } else {
+    updated = [...schedules, { id: Date.now().toString(), time }];
+  }
+
+  setSchedules(updated);
+  setShowPicker(false);
+  syncToPI(updated); 
+}
+
+  function onPickerChange(_: any, selected?: Date) {
+    if (!selected) { setShowPicker(false); return; }
+    const h = selected.getHours().toString().padStart(2, '0');
+    const m = selected.getMinutes().toString().padStart(2, '0');
+    const time = `${h}:${m}`;
+    if (editingId) {
+      setSchedules(prev => prev.map(s => s.id === editingId ? { ...s, time } : s));
+    } else {
+      setSchedules(prev => [...prev, { id: Date.now().toString(), time }]);
+    }
+    setShowPicker(false);
+    syncToPI([...schedules]);
+  }
+
+  function deleteSchedule(id: string) {
+    const updated = schedules.filter(s => s.id !== id);
+    setSchedules(updated);
+    syncToPI(updated);
+  }
+
+  async function syncToPI(updated: Schedule[]) {
+    try {
+      await fetch(`${BASE_URL}/schedules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ schedules: updated.map(s => s.time) }),
+      });
+    } catch {
+      console.warn('Could not sync to Pi');
+    }
+  }
+
+  const sorted = [...schedules].sort((a, b) => a.time.localeCompare(b.time));
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <ThemedView style={styles.content}>
+
+        {/* Header */}
+        <View style={styles.header}>
+          {Platform.OS !== 'web' && (
+            <TouchableOpacity onPress={() => router.back()}>
+              <ThemedText style={styles.back}>← Back</ThemedText>
+            </TouchableOpacity>
+          )}
+            <ThemedText type="title">Schedule</ThemedText>
+            <View style={{ width: Platform.OS !== 'web' ? 50 : 0 }} />
+          </View>
+
+        <ThemedText style={styles.subtitle}>
+          Filter will run automatically at these times every day
+        </ThemedText>
+
+        {/* Web Time Picker Modal */}
+        {showPicker && Platform.OS === 'web' && (
+          <ThemedView type="backgroundElement" style={styles.webPickerModal}>
+            <ThemedText style={styles.webPickerTitle}>
+              {editingId ? 'Edit Time' : 'Add New Time'}
+            </ThemedText>
+            <input
+              type="time"
+              value={webTime}
+              onChange={e => setWebTime((e.target as HTMLInputElement).value)}
+              style={{
+                fontSize: 32,
+                padding: 12,
+                borderRadius: 8,
+                border: '1px solid #475569',
+                backgroundColor: 'transparent',
+                color: 'inherit',
+                marginTop: 16,
+                marginBottom: 16,
+              }}
+            />
+            <View style={styles.webPickerButtons}>
+              <TouchableOpacity
+                style={styles.cancelButton}
+                onPress={() => setShowPicker(false)}>
+                <ThemedText style={styles.buttonText}>Cancel</ThemedText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.saveButton}
+                onPress={saveWebTime}>
+                <ThemedText style={styles.buttonText}>Save</ThemedText>
+              </TouchableOpacity>
+            </View>
+          </ThemedView>
+        )}
+
+        {/* Schedule List */}
+        <FlatList
+          data={sorted}
+          keyExtractor={item => item.id}
+          style={styles.list}
+          ListEmptyComponent={
+            <ThemedText style={styles.empty}>No schedules yet. Add one below!</ThemedText>
+          }
+          renderItem={({ item }) => (
+            <ThemedView type="backgroundElement" style={styles.scheduleItem}>
+              <TouchableOpacity onPress={() => openPickerForEdit(item)} style={styles.timeContainer}>
+                <ThemedText style={styles.timeText}>{formatTime(item.time)}</ThemedText>
+                <ThemedText style={styles.editHint}>tap to edit</ThemedText>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => deleteSchedule(item.id)} style={styles.deleteButton}>
+                <ThemedText style={styles.deleteText}>✕</ThemedText>
+              </TouchableOpacity>
+            </ThemedView>
+          )}
+        />
+
+        {/* Native Time Picker (mobile only) */}
+        {showPicker && Platform.OS !== 'web' && (
+          <DateTimePicker
+            value={pickerDate}
+            mode="time"
+            is24Hour={false}
+            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+            onChange={onPickerChange}
+          />
+        )}
+
+        {/* Add Button */}
+        <TouchableOpacity style={styles.addButton} onPress={openPickerForNew}>
+          <ThemedText style={styles.addButtonText}>+ Add Time</ThemedText>
+        </TouchableOpacity>
+
+      </ThemedView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  content: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    gap: 16,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  back: {
+    color: '#0ea5e9',
+    fontSize: 16,
+    width: 50,
+},
+  subtitle: {
+    opacity: 0.6,
+    textAlign: 'center',
+    fontSize: 13,
+  },
+  webPickerModal: {
+    padding: 24,
+    borderRadius: 16,
+    alignItems: 'center',
+    gap: 8,
+  },
+  webPickerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  webPickerButtons: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 8,
+  },
+  cancelButton: {
+    backgroundColor: '#475569',
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    borderRadius: 10,
+  },
+  saveButton: {
+    backgroundColor: '#8b5cf6',
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    borderRadius: 10,
+  },
+  buttonText: { color: '#fff', fontWeight: '600' },
+  list: { flex: 1 },
+  empty: {
+    textAlign: 'center',
+    opacity: 0.5,
+    marginTop: 40,
+  },
+  scheduleItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  timeContainer: { gap: 2 },
+  timeText: { fontSize: 24, fontWeight: 'bold' },
+  editHint: { fontSize: 11, opacity: 0.5 },
+  deleteButton: {
+    backgroundColor: '#ef444430',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteText: { color: '#ef4444', fontWeight: 'bold' },
+  addButton: {
+    backgroundColor: '#8b5cf6',
+    paddingVertical: 16,
+    borderRadius: 14,
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  addButtonText: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+});
